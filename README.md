@@ -2,7 +2,7 @@
 
 A sourced, mobile-friendly Bittensor dashboard for subnets, emissions, validator snapshots, network activity, and contributor opportunities.
 
-Live site: https://bittensor-pulse-u7307.ms.computer
+Live site: https://bittensor-pulse-v9165.ms.computer
 
 ## Data
 
