@@ -1,6 +1,7 @@
 import { TAO_API, CORE_REPO, endpoints, getResource, normalizeSubnets, normalizeMetagraph, normalizePrices, normalizeReleases, normalizeIssues, asNumber } from './data.mjs';
 import { participationPaths } from './opportunities.mjs';
 import { curatedListings } from './curated.mjs';
+import { normalizeTrades, summarizeTrades, compareValidatorSnapshots, compareEmissions } from './activity-data.mjs';
 
 const main = document.querySelector('#main');
 const headerStatus = document.querySelector('#header-status');
@@ -11,6 +12,8 @@ const state = {
   subnetQuery: '', subnetSort: 'emissions', watchOnly: false,
   validatorNetuid: null, validatorQuery: '', metagraph: null, metagraphLoading: false, metagraphPendingId: null, metagraphRequest: 0,
   detail: null, detailLoading: false, detailPendingId: null, detailRequest: 0, opportunityFilter: 'All',
+  activityNetuid: null, activityTrades: null, activityTradeLoading: false, activityTradeRequest: 0, activityFilter: 'all',
+  validatorMovement: null, emissionMovement: null,
   watchlist: readWatchlist(), theme: localStorage.getItem('pulse:theme') || 'light', currency: localStorage.getItem('pulse:currency') || 'TAO',
 };
 
@@ -59,6 +62,16 @@ function metric(label, value, unit, foot) { return `<article class="metric-card"
 function pageIntro(kicker, title, subtitle, aside = '') { return `<section class="page-intro"><div><div class="eyebrow">${esc(kicker)}</div><h1 class="page-title">${esc(title)}</h1><p class="page-subtitle">${esc(subtitle)}</p></div>${aside ? `<div class="page-aside">${aside}</div>` : ''}</section>`; }
 function topSubnets() { return [...state.subnets].filter((item) => item.emissionsPerDay !== null).sort((a, b) => (b.emissionsPerDay || 0) - (a.emissionsPerDay || 0)); }
 function totalEmission() { const rows = state.resources.emissions?.data?._embedded?.subnet_emissions; return Array.isArray(rows) ? rows.reduce((sum, row) => sum + (asNumber(row.emissions_per_day_tao) || 0), 0) : null; }
+function readSnapshot(key) { try { return JSON.parse(localStorage.getItem(`pulse:${key}`) || 'null'); } catch { return null; } }
+function saveSnapshot(key, value) { try { localStorage.setItem(`pulse:${key}`, JSON.stringify(value)); } catch { /* Optional comparison history. */ } }
+function emissionSnapshot(resource) {
+  const data = resource?.data;
+  const block = asNumber(data?.as_of_block);
+  const rows = data?._embedded?.subnet_emissions;
+  return resource?.status === 'fresh' && Number.isInteger(block) && Array.isArray(rows) ? {
+    block, rows: rows.map((item) => ({ id: item.netuid, rate: asNumber(item.emissions_per_day_tao) })).filter((item) => Number.isInteger(item.id) && item.rate !== null),
+  } : null;
+}
 function currentRoute() {
   const hash = decodeURIComponent(location.hash.slice(1));
   const match = /^subnet\/(\d+)$/.exec(hash);
@@ -107,7 +120,7 @@ function overviewPage() {
   const focus = state.subnets.find((item) => item.id === state.validatorNetuid);
   const active = state.metagraph?.id === state.validatorNetuid ? state.metagraph.validators : [];
   return `<section class="hero"><div class="hero-copy"><div class="eyebrow">A clearer view of Bittensor</div><h1>The network,<br><em>in focus.</em></h1><p>Follow subnet emissions, inspect active validators, and find ways to contribute—each signal linked to its source.</p><div class="hero-actions"><a class="button button-primary" href="#subnets">Explore subnets <span aria-hidden="true">→</span></a><a class="button" href="#opportunities">Find your way in <span aria-hidden="true">↗</span></a></div><form id="quick-search" class="search-field hero-search" role="search"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><input name="query" aria-label="Search subnets" placeholder="Search subnets by name or number" autocomplete="off" /></form></div>${emissionPanel()}</section>
-  <section class="metric-grid" aria-label="Network metrics">${metric('Subnets tracked', number(network?.total_subnets, 0), '', 'TAO.com network snapshot')}${metric('Subnet emission rate', shortMoney(totalEmission(), '/day'), '', 'Current rate; not earnings')}${metric('TAO staked', shortMoney(network?.staked_tao), '', 'Network-wide')}${metric('24h subnet volume', shortMoney(network?.total_volume_24h_tao), '', state.currency === 'USD' ? 'Converted at current TAO/USD' : 'TAO-denominated')}</section><div class="metric-sources">${sourceLine(state.resources.network, 'TAO.com network stats', endpoints.network)}${sourceLine(state.resources.emissions, 'TAO.com subnet emissions', endpoints.emissions)}</div>
+  <section class="metric-grid" aria-label="Network metrics">${metric('TAO price', state.resources.taoPrice?.data?.price_usd ? `$${number(state.resources.taoPrice.data.price_usd, 2)}` : '—', '', `${percent(state.resources.taoPrice?.data?.price_change_percent_24h, 2, true)} over 24h · USD per TAO`)}${metric('Subnets tracked', number(network?.total_subnets, 0), '', 'TAO.com network snapshot')}${metric('Subnet emission rate', shortMoney(totalEmission(), '/day'), '', 'Current rate; not earnings')}${metric('TAO staked', shortMoney(network?.staked_tao), '', 'Network-wide')}${metric('24h subnet volume', shortMoney(network?.total_volume_24h_tao), '', state.currency === 'USD' ? 'Converted at current TAO/USD' : 'TAO-denominated')}</section><div class="metric-sources">${sourceLine(state.resources.taoPrice, 'TAO.com TAO/USD price', endpoints.taoPrice)}${sourceLine(state.resources.network, 'TAO.com network stats', endpoints.network)}${sourceLine(state.resources.emissions, 'TAO.com subnet emissions', endpoints.emissions)}</div>
   <section class="section"><div class="section-heading"><div><h2 class="section-title">The network briefing</h2><p class="section-copy">A few sourced signals worth looking at now.</p></div><a class="text-link" href="#activity">All activity →</a></div>${briefingCards()}</section>
   <section class="section"><div class="section-heading"><div><h2 class="section-title">Subnets at a glance</h2><p class="section-copy">Ranked by current TAO emissions per day.</p></div><a class="text-link" href="#subnets">Compare all subnets →</a></div><div class="content-grid"><div class="panel"><div class="panel-head"><div><h3>Top emission rates</h3><p>Live source data, excluding root subnet</p></div>${resourceBadge(state.resources.emissions)}</div><div class="panel-body">${top.length ? top.map((item, index) => `<a class="mini-row" href="#subnet/${item.id}"><span class="rank">${String(index + 1).padStart(2, '0')}</span><span><span class="name">${esc(item.name)}</span><span class="sub">SN${item.id}</span></span><span class="value">${money(item.emissionsPerDay, 1, '/day')}</span><span class="share">${percent(item.emissionShare)}</span></a>`).join('') : emptyState('Subnets unavailable', 'The source could not be loaded. Refresh to try again.')}</div></div><div class="stack"><div class="panel"><div class="panel-head"><div><h3>Active validators ${focus ? `· SN${focus.id}` : ''}</h3><p>Active flag and validator permit required</p></div><a class="text-link" href="#validators">View all →</a></div><div class="panel-body">${state.metagraphLoading ? loadingCard() : active.length ? active.slice(0, 3).map((item) => `<div class="snapshot-line"><span>${esc(item.name || shortKey(item.hotkey))}</span><strong>${number(item.stakeWeight, 0)} τ weight</strong></div>`).join('') : emptyState('No active snapshot', 'Choose a subnet in the validators view.')}</div></div><div class="feature-note"><span class="note-kicker">Your watchlist</span><h4>${watched.length ? `${watched.length} subnet${watched.length === 1 ? '' : 's'} saved` : 'Keep your own shortlist.'}</h4><p>${watched.length ? watched.map((item) => `SN${item.id} ${item.name}`).join(' · ') : 'Star any subnet to find it quickly later. Your list stays in this browser.'}</p><a class="text-link" href="#subnets">${watched.length ? 'Open watchlist' : 'Browse subnets'} →</a></div></div></div><div style="margin-top:12px">${sourceLine(state.resources.subnets, 'TAO.com subnet snapshots', endpoints.subnets)}</div></section>
   <section class="section"><div class="section-heading"><div><h2 class="section-title">Start contributing</h2><p class="section-copy">Documented paths, clear requirements, no promised payout.</p></div><a class="text-link" href="#opportunities">See all paths →</a></div><div class="change-grid">${participationPaths.slice(0, 3).map((item) => `<article class="change-card"><div class="kicker">${esc(item.type)}</div><strong>${esc(item.title)}</strong><p>${esc(item.summary)}</p><a class="text-link" href="#opportunities">How to participate →</a></article>`).join('')}</div></section>`;
@@ -181,10 +194,23 @@ function opportunitiesPage() {
 }
 
 function activityPage() {
+  const selected = state.activityNetuid ?? topSubnets()[0]?.id;
+  const subnet = state.subnets.find((item) => item.id === selected);
+  const options = [...state.subnets].sort((a, b) => a.id - b.id);
+  const tradeSet = state.activityTrades?.id === selected ? state.activityTrades : null;
+  const trades = tradeSet?.trades || [];
+  const totals = summarizeTrades(trades);
+  const shown = trades.filter((item) => state.activityFilter === 'all' || item.action === state.activityFilter);
+  const metagraph = state.metagraph?.id === selected ? state.metagraph : null;
+  const movement = state.validatorMovement && state.validatorMovement.id === selected ? state.validatorMovement.data : null;
+  const emissionChanges = new Map((state.emissionMovement?.changes || []).map((item) => [item.id, item.delta]));
   const network = state.resources.network?.data;
-  const releases = state.releases;
-  const leader = topSubnets()[0];
-  return `${pageIntro('Signals, not noise', 'Network activity.', 'Official runtime releases beside current chain measurements. Every item has a timestamp and a source.', sourceLine(state.resources.releases, 'GitHub releases', endpoints.releases))}<div class="activity-grid"><section class="panel"><div class="panel-head"><div><h2 class="section-title" style="font-size:24px">Core releases</h2><p>From the official RaoFoundation/subtensor repository</p></div>${resourceBadge(state.resources.releases)}</div><div class="panel-body">${releases.length ? `<div class="timeline">${releases.slice(0, 7).map((item) => `<article class="timeline-item"><span class="time">${esc(timeLabel(item.publishedAt))} · ${item.prerelease ? 'Proposed / pre-release' : 'Published release'}</span><h3>${esc(item.title)}</h3><p>Runtime ${esc(item.tag)}. Open the release notes for the exact changes and deployment status.</p><a href="${esc(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">Read release notes ↗</a></article>`).join('')}</div>` : emptyState('Release feed unavailable', 'Official release notes could not be loaded.')}</div></section><div class="stack"><section class="panel"><div class="panel-head"><div><h3>Chain snapshot</h3><p>Latest available network measurements</p></div></div><div class="panel-body"><div class="snapshot-line"><span>Block height</span><strong>${number(network?.current_block, 0)}</strong></div><div class="snapshot-line"><span>Subnets tracked</span><strong>${number(network?.total_subnets, 0)}</strong></div><div class="snapshot-line"><span>24h volume</span><strong>${money(network?.total_volume_24h_tao, 0)}</strong></div><div class="snapshot-line"><span>Volume change, 24h</span><strong class="${asNumber(network?.total_volume_24h_change_percent_tao) >= 0 ? 'positive' : 'negative'}">${percent(network?.total_volume_24h_change_percent_tao, 1, true)}</strong></div><div class="snapshot-line"><span>Top emission rate</span><strong>${leader ? `SN${leader.id} · ${money(leader.emissionsPerDay, 1, '/day')}` : '—'}</strong></div><div style="margin-top:16px">${sourceLine(state.resources.network, 'TAO.com', endpoints.network)}</div></div></section><div class="feature-note"><span class="note-kicker">About X</span><h4>Official posts are not connected.</h4><p>X API access is usage-based and needs authorized credentials. This release shows official GitHub updates and sourced chain measurements; it does not imply complete social coverage.</p><a class="text-link" href="#sources">Read data coverage →</a></div></div></div>`;
+  return `${pageIntro('Signals, not noise', 'Network activity.', 'Current network snapshots and recent finalized activity for one subnet. Each section states its source and coverage.')}
+    <div class="activity-selector"><label for="activity-subnet">Inspect subnet activity</label><select id="activity-subnet" class="select-field" aria-label="Choose subnet for activity">${options.map((item) => `<option value="${item.id}" ${item.id === selected ? 'selected' : ''}>SN${item.id} · ${esc(item.name)}</option>`).join('')}</select><span>Trades and validator movements below are for the selected subnet.</span></div>
+    <section class="section activity-section"><div class="section-heading"><div><h2 class="section-title">Emission movement</h2><p class="section-copy">Current daily rates; changes compare two observed snapshots in this browser.</p></div>${resourceBadge(state.resources.emissions)}</div><div class="activity-grid"><div class="panel"><div class="panel-body">${topSubnets().slice(0, 6).map((item) => { const delta = emissionChanges.get(item.id); return `<a class="snapshot-line activity-emission" href="#subnet/${item.id}"><span>SN${item.id} · ${esc(item.name)}</span><strong>${money(item.emissionsPerDay, 1, '/day')}${delta === undefined ? '' : ` <small class="${delta >= 0 ? 'positive' : 'negative'}">${delta >= 0 ? '+' : ''}${number(delta, 2)} τ/day</small>`}</strong></a>`; }).join('') || emptyState('Emission feed unavailable', 'The source has not returned subnet rates.')}</div></div><div class="panel"><div class="panel-head"><h3>Network snapshot</h3></div><div class="panel-body"><div class="snapshot-line"><span>Block height</span><strong>${number(network?.current_block, 0)}</strong></div><div class="snapshot-line"><span>TAO staked</span><strong>${money(network?.staked_tao, 0)}</strong></div><div class="snapshot-line"><span>24h subnet trading volume</span><strong>${money(network?.total_volume_24h_tao, 0)}</strong></div><div class="snapshot-line"><span>Volume change, 24h</span><strong>${percent(network?.total_volume_24h_change_percent_tao, 1, true)}</strong></div>${sourceLine(state.resources.network, 'TAO.com network stats', endpoints.network)}</div></div></div>${sourceLine(state.resources.emissions, 'TAO.com subnet emissions', endpoints.emissions)}${state.emissionMovement ? `<p class="activity-foot">Rate changes compare blocks ${number(state.emissionMovement.fromBlock, 0)} and ${number(state.emissionMovement.toBlock, 0)}. They are observed differences, not individual reward changes.</p>` : '<p class="activity-foot">Waiting for a later emission snapshot before showing rate changes.</p>'}</section>
+    <section class="section activity-section"><div class="section-heading"><div><h2 class="section-title">Validator movement ${subnet ? `· SN${selected}` : ''}</h2><p class="section-copy">Changes in active permits and stake weight between observed metagraph snapshots.</p></div>${resourceBadge(metagraph?.resource)}</div><div class="panel"><div class="panel-body"><div class="snapshot-line"><span>Active with permit in this snapshot</span><strong>${metagraph?.resource?.data ? number(metagraph.validators.length, 0) : '—'}</strong></div>${movement ? `<div class="activity-movement"><div class="activity-counts"><span>Joined active set <strong>${movement.joined.length}</strong></span><span>Left active set <strong>${movement.left.length}</strong></span></div>${movement.joined.slice(0, 3).map((item) => `<div class="snapshot-line"><span>Joined · ${esc(item.name || shortKey(item.hotkey))}</span><strong>UID ${number(item.uid, 0)}</strong></div>`).join('')}${movement.left.slice(0, 3).map((item) => `<div class="snapshot-line"><span>Left · ${esc(item.name || shortKey(item.hotkey))}</span><strong>UID ${number(item.uid, 0)}</strong></div>`).join('')}${movement.stakeChanges.map(({ item, delta }) => `<div class="snapshot-line"><span>Stake weight · ${esc(item.name || shortKey(item.hotkey))}</span><strong class="${delta >= 0 ? 'positive' : 'negative'}">${delta >= 0 ? '+' : ''}${number(delta, 2)} τ</strong></div>`).join('')}${!movement.joined.length && !movement.left.length && !movement.stakeChanges.length ? '<p class="activity-foot">No qualifying changes between these snapshots.</p>' : ''}<p class="activity-foot">Compared blocks ${number(movement.fromBlock, 0)} → ${number(movement.toBlock, 0)}. Leaving the active set does not prove a validator went offline.</p></div>` : '<p class="activity-foot">Waiting for a later snapshot to compare validator changes. This browser stores the previous snapshot locally.</p>'}</div></div>${sourceLine(metagraph?.resource, `TAO.com SN${selected ?? '—'} metagraph`, selected !== undefined ? endpoints.metagraph(selected) : null)}</section>
+    <section class="section activity-section"><div class="section-heading"><div><h2 class="section-title">Stake, unstake &amp; alpha movement</h2><p class="section-copy">The latest ${trades.length} finalized events returned for SN${selected ?? '—'}. This is a recent sample, not network-wide totals or all wallet-to-wallet TAO transfers.</p></div>${resourceBadge(tradeSet?.resource)}</div><div class="activity-trade-stats"><div><strong>${totals.buy}</strong><span>Buy / stake</span></div><div><strong>${totals.sell}</strong><span>Sell / unstake</span></div><div><strong>${totals.transfer}</strong><span>Alpha transfers</span></div><div><strong>${number(totals.tao, 2)} τ</strong><span>TAO in loaded events</span></div><div><strong>${number(totals.alpha, 2)} α</strong><span>Alpha in loaded events</span></div></div><div class="filter-tabs" role="group" aria-label="Filter subnet activity">${[['all','All'],['buy','Buy / stake'],['sell','Sell / unstake'],['transfer','Transfers']].map(([value,label]) => `<button type="button" data-trade-filter="${value}" class="${state.activityFilter === value ? 'active' : ''}" aria-pressed="${state.activityFilter === value}">${label}</button>`).join('')}</div><div class="panel"><div class="panel-body">${state.activityTradeLoading && !tradeSet ? loadingCard() : !tradeSet?.resource?.data ? emptyState('Subnet activity unavailable', 'The trade feed could not be loaded. Choose another subnet or refresh.') : shown.length ? `<div class="activity-trades">${shown.slice(0, 30).map((item) => `<article class="activity-trade"><div><span class="tag ${item.action === 'sell' ? 'ghost' : ''}">${esc(item.action === 'buy' ? 'Buy / stake' : item.action === 'sell' ? 'Sell / unstake' : item.action === 'transfer' ? 'Transfer' : item.type)}</span><strong>${item.tao === null ? '—' : `${number(item.tao, 4)} τ`} · ${item.alpha === null ? '—' : `${number(item.alpha, 4)} α`}</strong><small>${esc(timeLabel(item.time))} · block ${number(item.block, 0)} · ${esc(shortKey(item.wallet))}</small></div><span class="activity-event-id">${esc(item.id)}</span></article>`).join('')}</div>` : emptyState('No matching events', 'Try another activity filter or subnet.')}</div></div>${sourceLine(tradeSet?.resource, `TAO.com SN${selected ?? '—'} finalized trades`, selected !== undefined ? endpoints.trades(selected) : null)}<p class="activity-foot">A buy is a stake into this subnet’s alpha pool; a sell is an unstake. Transfer rows move alpha ownership. Values are source-recorded gross amounts and exclude separately itemized fees.</p></section>
+    <section class="section activity-section"><div class="section-heading"><div><h2 class="section-title">Core releases</h2><p class="section-copy">Official subtensor release notes, separate from on-chain activity.</p></div>${resourceBadge(state.resources.releases)}</div><div class="panel"><div class="panel-body">${state.releases.length ? `<div class="timeline">${state.releases.slice(0, 5).map((item) => `<article class="timeline-item"><span class="time">${esc(timeLabel(item.publishedAt))} · ${item.prerelease ? 'Pre-release' : 'Published release'}</span><h3>${esc(item.title)}</h3><p>Runtime ${esc(item.tag)}. Open the release for exact changes and deployment status.</p><a href="${esc(safeUrl(item.url))}" target="_blank" rel="noopener noreferrer">Read release notes ↗</a></article>`).join('')}</div>` : emptyState('Release feed unavailable', 'Official release notes could not be loaded.')}</div></div>${sourceLine(state.resources.releases, 'RaoFoundation/subtensor releases', endpoints.releases)}</section>`;
 }
 
 function chartSvg(prices) {
@@ -213,7 +239,7 @@ function detailPage(id) {
 }
 
 function sourcesPage() {
-  return `${pageIntro('Methods & coverage', 'Data, explained.', 'A transparent view of where each number and listing comes from, how often it refreshes, and what it can and cannot tell you.')}<div class="sources-grid"><article class="source-card"><h2>Network, subnets & emissions</h2><p>Read-only public data from the TAO.com Data API. The browser checks approximately every three minutes while this page is open; the provider’s own “as of” time is shown where supplied.</p><p>Emission rates and observed 24-hour emissions are different measures. Both describe subnet-wide totals, not a participant’s expected payout.</p><a href="https://docs.tao.com/data/" target="_blank" rel="noopener noreferrer">TAO.com API documentation ↗</a></article><article class="source-card"><h2>Subnet purposes</h2><p>Descriptions are supplied by the independent Metagraphed subnet catalog and cached for 30 minutes. They reflect that catalog’s review, not our own verification of each project. Missing descriptions stay blank and its source timestamp is shown beside the directory.</p><a href="https://metagraph.sh/docs/subnets" target="_blank" rel="noopener noreferrer">Metagraphed catalog documentation ↗</a></article><article class="source-card"><h2>Active validators</h2><p>The selected subnet’s metagraph snapshot is used. A validator appears as active only when its role is “validator” and both its active and validator-permit flags are true at that block.</p><p>The snapshot is not a continuous uptime monitor. No network-wide active count is inferred from one subnet.</p><a href="${esc(safeUrl(endpoints.metagraph(19)))}" target="_blank" rel="noopener noreferrer">Example metagraph response ↗</a></article><article class="source-card"><h2>Activity & open issues</h2><p>Release notes and unassigned open issues are read from the official RaoFoundation/subtensor GitHub repository and cached for about ten minutes. An issue is a discussion or task, not an offer of paid work.</p><a href="${esc(CORE_REPO)}" target="_blank" rel="noopener noreferrer">Official repository ↗</a></article><article class="source-card"><h2>Participation paths</h2><p>Guides are curated from official Bittensor documentation. Each card shows its review date; check the source for current rules, costs, and eligibility. Rewards are variable or unspecified, never guaranteed.</p><p>X is not connected in this release. We do not scrape posts or present a partial social feed as comprehensive coverage.</p><a href="https://www.bittensor.com/docs" target="_blank" rel="noopener noreferrer">Bittensor documentation ↗</a></article></div><section class="section"><div class="section-heading"><div><h2 class="section-title">A small glossary</h2><p class="section-copy">Plain-language definitions for common network terms.</p></div></div><div class="glossary"><article><h3>Emissions</h3><p>New rewards allocated by the protocol. A subnet’s rate or past total is not an individual earnings estimate.</p></article><article><h3>Metagraph</h3><p>A snapshot of the miners and validators registered on one subnet, including role, activity flags, and other network fields.</p></article><article><h3>Validator permit</h3><p>An on-chain flag that lets a neuron participate as a validator in a subnet. It is one part of our active-validator filter.</p></article><article><h3>TAO and alpha</h3><p>TAO is Bittensor’s network token; alpha is subnet-specific. We label units to avoid combining them by mistake.</p></article><article><h3>Stale cache</h3><p>Previously fetched data shown after the current request fails. The visible timestamp tells you when the source last responded.</p></article><article><h3>Opportunity status</h3><p>“Ongoing pathway” means an official guide exists. It does not mean a subnet or project is recruiting or paying a fixed rate.</p></article></div></section>`;
+  return `${pageIntro('Methods & coverage', 'Data, explained.', 'A transparent view of where each number and listing comes from, how often it refreshes, and what it can and cannot tell you.')}<div class="sources-grid"><article class="source-card"><h2>Network, subnets & emissions</h2><p>Read-only public data from the TAO.com Data API. The browser checks approximately every three minutes while this page is open; the provider’s own “as of” time is shown where supplied.</p><p>Emission rates and observed 24-hour emissions are different measures. Both describe subnet-wide totals, not a participant’s expected payout.</p><a href="https://docs.tao.com/data/" target="_blank" rel="noopener noreferrer">TAO.com API documentation ↗</a></article><article class="source-card"><h2>Subnet purposes</h2><p>Descriptions are supplied by the independent Metagraphed subnet catalog and cached for 30 minutes. They reflect that catalog’s review, not our own verification of each project. Missing descriptions stay blank and its source timestamp is shown beside the directory.</p><a href="https://metagraph.sh/docs/subnets" target="_blank" rel="noopener noreferrer">Metagraphed catalog documentation ↗</a></article><article class="source-card"><h2>Active validators</h2><p>The selected subnet’s metagraph snapshot is used. A validator appears as active only when its role is “validator” and both its active and validator-permit flags are true at that block.</p><p>The snapshot is not a continuous uptime monitor. No network-wide active count is inferred from one subnet.</p><a href="${esc(safeUrl(endpoints.metagraph(19)))}" target="_blank" rel="noopener noreferrer">Example metagraph response ↗</a></article><article class="source-card"><h2>Activity & open issues</h2><p>Release notes and unassigned open issues are read from the official RaoFoundation/subtensor GitHub repository and cached for about ten minutes. An issue is a discussion or task, not an offer of paid work.</p><a href="${esc(CORE_REPO)}" target="_blank" rel="noopener noreferrer">Official repository ↗</a></article><article class="source-card"><h2>TAO price & subnet activity</h2><p>The homepage TAO/USD quote comes from the public TAO.com price endpoint and refreshes about every minute. The Activity page shows the latest finalized stake, unstake, and alpha-transfer rows for the selected subnet, also checked about every minute.</p><p>Buy means staking into a subnet pool; sell means unstaking. Recent-event totals cover only the returned rows. They exclude unrelated wallet-to-wallet TAO transfers. Validator and emission movements compare snapshots stored by this browser and appear only after a newer source block is observed.</p><a href="https://docs.tao.com/data/" target="_blank" rel="noopener noreferrer">TAO.com Data API documentation ↗</a></article><article class="source-card"><h2>Participation paths</h2><p>Guides are curated from official Bittensor documentation. Each card shows its review date; check the source for current rules, costs, and eligibility. Rewards are variable or unspecified, never guaranteed.</p><p>X is not connected in this release. We do not scrape posts or present a partial social feed as comprehensive coverage.</p><a href="https://www.bittensor.com/docs" target="_blank" rel="noopener noreferrer">Bittensor documentation ↗</a></article></div><section class="section"><div class="section-heading"><div><h2 class="section-title">A small glossary</h2><p class="section-copy">Plain-language definitions for common network terms.</p></div></div><div class="glossary"><article><h3>Emissions</h3><p>New rewards allocated by the protocol. A subnet’s rate or past total is not an individual earnings estimate.</p></article><article><h3>Metagraph</h3><p>A snapshot of the miners and validators registered on one subnet, including role, activity flags, and other network fields.</p></article><article><h3>Validator permit</h3><p>An on-chain flag that lets a neuron participate as a validator in a subnet. It is one part of our active-validator filter.</p></article><article><h3>TAO and alpha</h3><p>TAO is Bittensor’s network token; alpha is subnet-specific. We label units to avoid combining them by mistake.</p></article><article><h3>Stale cache</h3><p>Previously fetched data shown after the current request fails. The visible timestamp tells you when the source last responded.</p></article><article><h3>Opportunity status</h3><p>“Ongoing pathway” means an official guide exists. It does not mean a subnet or project is recruiting or paying a fixed rate.</p></article></div></section>`;
 }
 
 function render() {
@@ -239,9 +265,31 @@ async function loadMetagraph(netuid, force = false) {
   render();
   const resource = await getResource(`metagraph:${netuid}`, endpoints.metagraph(netuid), 3 * 60_000, force);
   if (request !== state.metagraphRequest) return;
-  state.metagraph = { id: netuid, resource, validators: normalizeMetagraph(resource.data), checkedAt: Date.now() };
+  const validators = normalizeMetagraph(resource.data);
+  const block = asNumber(resource.data?.as_of_block);
+  if (['fresh', 'recent'].includes(resource.status) && Number.isInteger(block)) {
+    const key = `metagraph-snapshot:${netuid}`;
+    const next = { block, validators };
+    const comparison = compareValidatorSnapshots(readSnapshot(key), next);
+    if (resource.status === 'fresh' && comparison) state.validatorMovement = { id: netuid, data: comparison };
+    saveSnapshot(key, next);
+  }
+  state.metagraph = { id: netuid, resource, validators, checkedAt: Date.now() };
   state.metagraphLoading = false;
   state.metagraphPendingId = null;
+  render();
+}
+
+async function loadTrades(netuid, force = false) {
+  if (!Number.isInteger(netuid) || netuid < 0) return;
+  if (!force && state.activityTrades?.id === netuid && Date.now() - state.activityTrades.checkedAt < 60_000) return;
+  const request = ++state.activityTradeRequest;
+  state.activityTradeLoading = true;
+  render();
+  const resource = await getResource(`trades:${netuid}`, endpoints.trades(netuid), 60_000, force);
+  if (request !== state.activityTradeRequest) return;
+  state.activityTrades = { id: netuid, resource, trades: normalizeTrades(resource.data), checkedAt: Date.now() };
+  state.activityTradeLoading = false;
   render();
 }
 
@@ -267,6 +315,8 @@ function ensureRouteData(force = false) {
   const route = currentRoute();
   if (route.page === 'overview' || route.page === 'validators') {
     if (state.validatorNetuid !== null) loadMetagraph(state.validatorNetuid, force);
+  } else if (route.page === 'activity') {
+    if (state.activityNetuid !== null) { loadMetagraph(state.activityNetuid, force); loadTrades(state.activityNetuid, force); }
   } else if (route.page === 'detail') loadDetail(route.id, force);
 }
 
@@ -274,20 +324,28 @@ async function loadCore(force = false, forceGitHub = false) {
   if (state.refreshing) return;
   state.refreshing = true;
   renderHeader();
-  const [network, subnets, emissions, catalog, releases, issues] = await Promise.all([
+  const [network, subnets, emissions, catalog, releases, issues, taoPrice] = await Promise.all([
     getResource('network', endpoints.network, 3 * 60_000, force),
     getResource('subnets', endpoints.subnets, 3 * 60_000, force),
     getResource('emissions', endpoints.emissions, 3 * 60_000, force),
     getResource('catalog', endpoints.catalog, 30 * 60_000, forceGitHub),
     getResource('releases', endpoints.releases, 10 * 60_000, forceGitHub),
     getResource('issues', endpoints.issues, 10 * 60_000, forceGitHub),
+    getResource('taoPrice', endpoints.taoPrice, 60_000, force),
   ]);
   const fx = await getResource('fx', 'https://api.coingecko.com/api/v3/simple/price?ids=bittensor&vs_currencies=usd&include_last_updated_at=true', 5 * 60_000, force);
-  state.resources = { network, subnets, emissions, catalog, releases, issues, fx };
+  const emissionNext = emissionSnapshot(emissions);
+  if (emissionNext) {
+    const comparison = compareEmissions(readSnapshot('emission-snapshot'), emissionNext);
+    if (comparison) state.emissionMovement = comparison;
+    saveSnapshot('emission-snapshot', emissionNext);
+  }
+  state.resources = { network, subnets, emissions, catalog, releases, issues, fx, taoPrice };
   state.subnets = normalizeSubnets(subnets.data, emissions.data, catalog.data);
   state.releases = normalizeReleases(releases.data);
   state.issues = normalizeIssues(issues.data);
   if (!state.validatorNetuid) state.validatorNetuid = topSubnets()[0]?.id ?? null;
+  if (!state.activityNetuid) state.activityNetuid = topSubnets()[0]?.id ?? null;
   state.loaded = true;
   state.refreshing = false;
   render();
@@ -314,6 +372,8 @@ document.addEventListener('click', (event) => {
   if (event.target.closest('#currency-toggle')) { if (!taoUsd()) return; state.currency = state.currency === 'TAO' ? 'USD' : 'TAO'; localStorage.setItem('pulse:currency', state.currency); render(); return; }
   const filter = event.target.closest('[data-op-filter]');
   if (filter) { state.opportunityFilter = filter.dataset.opFilter; render(); return; }
+  const tradeFilter = event.target.closest('[data-trade-filter]');
+  if (tradeFilter) { state.activityFilter = tradeFilter.dataset.tradeFilter; render(); return; }
   if (event.target.closest('#watch-filter')) { state.watchOnly = !state.watchOnly; render(); return; }
   const openValidator = event.target.closest('[data-open-validator]');
   if (openValidator) state.validatorNetuid = Number(openValidator.dataset.openValidator);
@@ -339,6 +399,13 @@ document.addEventListener('change', (event) => {
     state.validatorQuery = '';
     render();
     loadMetagraph(state.validatorNetuid);
+  } else if (event.target.id === 'activity-subnet') {
+    state.activityNetuid = Number(event.target.value);
+    state.activityFilter = 'all';
+    state.validatorMovement = null;
+    render();
+    loadMetagraph(state.activityNetuid);
+    loadTrades(state.activityNetuid);
   }
 });
 document.addEventListener('submit', (event) => {

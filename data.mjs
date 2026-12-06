@@ -51,6 +51,7 @@ export async function getResource(key, url, ttl = 3 * minute, force = false) {
 }
 
 export const endpoints = {
+  taoPrice: `${TAO_API}/tao/price/latest`,
   network: `${TAO_API}/network/stats/latest`,
   subnets: `${TAO_API}/subnets/latest`,
   emissions: `${TAO_API}/subnet-emissions/latest`,
@@ -59,6 +60,7 @@ export const endpoints = {
   metagraph: (netuid) => `${TAO_API}/subnets/${netuid}/metagraph`,
   subnet: (netuid) => `${TAO_API}/bittensor/subnets/${netuid}`,
   prices: (netuid) => `${TAO_API}/bittensor/subnets/${netuid}/prices?interval=1h`,
+  trades: (netuid) => `${TAO_API}/bittensor/subnets/${netuid}/trades?limit=30`,
   issues: `${GITHUB_API}/issues?state=open&per_page=100`,
   releases: `${GITHUB_API}/releases?per_page=8`,
 };
