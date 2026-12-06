@@ -22,4 +22,3 @@ export const curatedListings = [
  {group:'Referrals & credits',title:'Refer an organization',scope:'SN105 · Beam',summary:'Review the organization purchase threshold and credit rules.',reward:'Reported 10% bonus credits on next purchase',cost:'Referral must meet purchase threshold',source:'https://docs.b1m.ai/docs/billing'}
 ];
 
-

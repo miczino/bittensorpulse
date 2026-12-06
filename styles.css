@@ -45,4 +45,3 @@ main{min-height:calc(100vh - 220px);padding-block:35px 82px}.eyebrow{text-transf
 :root[data-theme="dark"] .currency-source{color:var(--ink)}
 @media(max-width:620px){.header-actions{gap:5px}.preference-button{min-width:36px;padding:0 7px}.header-status{display:none}}
 .hero-fx-note{position:relative;z-index:1;margin-top:10px;padding-top:9px;border-top:1px solid rgba(225,244,222,.17);color:#a9c5b6;font-size:10px;line-height:1.5}.hero-fx-note span{white-space:nowrap}.hero-fx-note a{color:#cde2d3;text-decoration:underline;text-underline-offset:2px}.hero-fx-note a:hover{color:#fff}.fx-attribution{margin-top:22px;font-size:10px;color:var(--muted)}
-

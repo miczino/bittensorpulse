@@ -146,4 +146,3 @@ export function normalizeIssues(response) {
     labels: (item.labels || []).map((label) => label.name),
   })).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 }
-

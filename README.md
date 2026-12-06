@@ -29,4 +29,3 @@ mscomputer deploy --name bittensor-pulse
 ```
 
 The dynamic image mode is used for the current browser data integrations. Keep generated `.mscomputer` state and any local application manifest out of Git.
-

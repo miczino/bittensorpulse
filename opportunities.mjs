@@ -58,4 +58,3 @@ export const participationPaths = [
     source: 'https://www.bittensor.com/docs/guides/subnets',
   },
 ];
-
