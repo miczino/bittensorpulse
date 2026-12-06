@@ -315,9 +315,16 @@ function ensureRouteData(force = false) {
   const route = currentRoute();
   if (route.page === 'overview' || route.page === 'validators') {
     if (state.validatorNetuid !== null) loadMetagraph(state.validatorNetuid, force);
+    if (route.page === 'overview' && state.loaded && !state.refreshing && Date.now() - (state.resources.taoPrice?.fetchedAt || 0) > 60_000) refreshTaoPrice();
   } else if (route.page === 'activity') {
     if (state.activityNetuid !== null) { loadMetagraph(state.activityNetuid, force); loadTrades(state.activityNetuid, force); }
   } else if (route.page === 'detail') loadDetail(route.id, force);
+}
+
+async function refreshTaoPrice() {
+  const resource = await getResource('taoPrice', endpoints.taoPrice, 60_000, true);
+  state.resources.taoPrice = resource;
+  if (currentRoute().page === 'overview') render();
 }
 
 async function loadCore(force = false, forceGitHub = false) {
@@ -434,6 +441,7 @@ window.addEventListener('visibilitychange', () => {
   if (!document.hidden && state.resources.network?.fetchedAt && Date.now() - state.resources.network.fetchedAt > 180_000) loadCore(true);
 });
 setInterval(() => { if (!document.hidden) loadCore(true); }, 180_000);
+setInterval(() => { if (!document.hidden && !state.refreshing && state.loaded && currentRoute().page === 'overview') refreshTaoPrice(); }, 60_000);
 setInterval(renderHeader, 30_000);
 
 render();
